@@ -1,0 +1,4 @@
+name: neurocap_qarn_main
+backbone: deformable
+checkpoint: checkpoints/neurocap_main/model.pt
+results_dir: results/main_model

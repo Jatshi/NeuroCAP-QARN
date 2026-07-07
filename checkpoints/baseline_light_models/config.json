@@ -1,0 +1,15 @@
+{
+  "models": [
+    "paulnet",
+    "gtcnn",
+    "resnet10",
+    "dilated",
+    "deformable"
+  ],
+  "epochs": 3,
+  "batch_size": 32,
+  "workers": 0,
+  "lr": 0.001,
+  "train_noise_dir": "<DATA_ROOT>\\noise_for_train",
+  "metadata": "<DATA_ROOT>new_preprocessed\\eeg_sound_pairs_randomized\\split_metadata\\S02_unified_metadata_cleaned.csv"
+}

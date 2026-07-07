@@ -1,0 +1,368 @@
+﻿\documentclass[11pt,onecolumn]{IEEEtran}
+
+\IEEEoverridecommandlockouts
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[letterpaper,margin=0.75in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{mathtools}
+\usepackage{graphicx}
+\graphicspath{{supplementary_figures/}{figures/}}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\hbadness=10000
+\vbadness=10000
+\hfuzz=100pt
+
+\newcommand{\citep}[1]{\cite{#1}}
+\newcommand{\citet}[1]{\cite{#1}}
+\newcommand{\method}{NeuroCAP}
+\newcommand{\qarn}{QARN}
+\newcommand{\loss}{\mathcal{L}}
+\newcommand{\eg}{e.g.,\ }
+\newcommand{\ie}{i.e.,\ }
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\newcounter{supalgorithm}
+\renewcommand{\thesupalgorithm}{\arabic{supalgorithm}}
+
+\newenvironment{supalgorithm}[1]{%
+  \refstepcounter{supalgorithm}%
+  \par\medskip
+  \noindent\hrule\vspace{0.5em}
+  \noindent\textbf{Supplementary Algorithm \thesupalgorithm. #1}\par\smallskip
+}{%
+  \vspace{0.5em}\noindent\hrule
+  \par\medskip
+}
+
+\title{Supplementary Material for ``NeuroCAP: Domain-Invariant Cognitive Residuals for Out-of-Distribution Audio Target Detection''}
+
+\author{Jianting~Shi, Luzheng~Bi, Jiaqi~Wang, Jiarong~Wang, Aberham~Genetu~Feleke, and Weijie~Fei}
+
+\begin{document}
+\maketitle
+
+\section{Scope of the Supplement}
+
+This supplement provides implementation-level algorithms, additional OOD evidence, complete diagnostic summaries, and a source-data manifest. All tabulated values are copied from the CSV files listed in \texttt{supplement/source\_data}. When a detailed value is not expanded in a table, the corresponding cell points to the source-data file rather than introducing a derived number. The supplementary figures are generated from the same public source-data files or from released diagnostic plots, and are designed as complementary diagnostic evidence rather than duplicates of the main manuscript figures. The bibliography is shared with the main manuscript through \texttt{references.bib}.
+
+\section{Supplementary Algorithms}
+
+\begin{supalgorithm}{Three-stage training of NeuroCAP}
+\noindent\textbf{Input:} labeled audio windows \(\mathcal{D}_a=\{(x_i,y_i)\}\), paired EEG responses \(\mathcal{D}_e=\{(x_i,\mathbf{E}_i,y_i)\}\), acoustic teacher \(T_a\), student encoder \(E_s\), EEG VAE \((q_\phi,d_\psi)\), conditional latent generator \(G_\omega\), residual fusion module \(R_\theta\).\\
+\textbf{Output:} frozen audio-only inference model \(\{E_s,q_\phi,d_\psi,G_\omega,R_\theta\}\).
+\begin{enumerate}
+    \item \textbf{Initialize} \(E_s,q_\phi,d_\psi,G_\omega,R_\theta\) and the class-balanced mini-batch sampler.
+    \item \textbf{Stage 1, acoustic distillation: for} each mini-batch \(\{(x_i,y_i)\}\subset\mathcal{D}_a\), compute log-mel input \(\mathbf{X}_i\), teacher logits \(\mathbf{z}^T_i=T_a(\mathbf{X}_i)\), teacher features \(\mathbf{h}^T_i\), student features \((\mathbf{A}_i,\mathbf{a}_i)\), and student logits \(\mathbf{z}^S_i\).
+    \item \textbf{Update} \(E_s\) with supervised cross-entropy plus logit and representation distillation losses \citep{hinton2015distilling}; \textbf{end for} when the acoustic validation criterion converges.
+    \item \textbf{Stage 2a, EEG VAE: for} each paired mini-batch \(\{(x_i,\mathbf{E}_i,y_i)\}\subset\mathcal{D}_e\), encode \(q_\phi(\mathbf{z}^e_i|\mathbf{E}_i)\), decode \(d_\psi(\mathbf{z}^e_i)\), and update \((q_\phi,d_\psi)\) with reconstruction and KL terms \citep{kingma2014autoencoding}.
+    \item \textbf{Stage 2b, conditional latent generation: for} each paired mini-batch, freeze \(E_s,q_\phi,d_\psi\), extract \(\mathbf{A}_i\), encode \(\mathbf{z}^e_i\), and update \(G_\omega\) to model \(p(\mathbf{z}^e_i|\mathbf{A}_i,y_i)\) \citep{rezende2015variational}.
+    \item \textbf{Stage 3, residual fusion: for} each final-training mini-batch \(\{(x_i,y_i)\}\), extract acoustic logits and uncertainty, generate \(\tilde{\mathbf{z}}^e_i\), decode \(\tilde{\mathbf{E}}_i\), retrieve neuro evidence, estimate quality gate \(g_i\), and compute residual logits \(\Delta\mathbf{z}_i\).
+    \item \textbf{Predict} \(\hat{\mathbf{p}}_i=\mathrm{softmax}(\mathbf{z}^S_i+g_i\Delta\mathbf{z}_i)\) and update unfrozen heads with task, branch-supervision, residual-alignment, and regularization losses; \textbf{end for} after final validation.
+    \item \textbf{Return} the audio-only inference pipeline; real EEG is not required at deployment.
+\end{enumerate}
+\end{supalgorithm}
+
+\begin{supalgorithm}{Audio-only inference with quality-aware neuro residual}
+\noindent\textbf{Input:} audio window \(x\), trained acoustic encoder \(E_s\), conditional generator \(G_\omega\), EEG decoder \(d_\psi\), residual module \(R_\theta\).\\
+\textbf{Output:} class posterior \(\hat{\mathbf{p}}\) and predicted label \(\hat{y}\).
+\begin{enumerate}
+    \item \textbf{Compute} log-mel feature \(\mathbf{X}\) from audio window \(x\).
+    \item \textbf{Run} the acoustic encoder to obtain \((\mathbf{A},\mathbf{a},\mathbf{z}^S)=E_s(\mathbf{X})\), and estimate uncertainty \(u=1-\max_k\mathrm{softmax}(\mathbf{z}^S)_k\).
+    \item \textbf{Generate} audio-conditioned virtual EEG latent \(\tilde{\mathbf{z}}^e\sim G_\omega(\cdot|\mathbf{A})\) and decode response \(\tilde{\mathbf{E}}=d_\psi(\tilde{\mathbf{z}}^e)\).
+    \item \textbf{Retrieve} neuro evidence with acoustic temporal queries and compute residual quality, effective gate \(g_{\mathrm{eff}}\), and residual logits \(\Delta\mathbf{z}=R_\theta(\mathbf{A},\tilde{\mathbf{E}},u)\).
+    \item \textbf{Combine} logits \(\mathbf{z}^{F}=\mathbf{z}^{S}+g_{\mathrm{eff}}\Delta\mathbf{z}\).
+    \item \textbf{Return} \(\hat{\mathbf{p}}=\mathrm{softmax}(\mathbf{z}^{F})\) and \(\hat{y}=\arg\max_k \hat{p}_k\).
+\end{enumerate}
+\end{supalgorithm}
+
+\begin{supalgorithm}{Feature-space discrepancy analysis}
+\noindent\textbf{Input:} source split \(\mathcal{S}\), OOD target split \(\mathcal{T}\), trained model, feature types \(\{\mathrm{audio},\mathrm{neuro}\}\), label set \(\mathcal{Y}\).\\
+\textbf{Output:} t-SNE panels, centroid-shift table, and MMD table.
+\begin{enumerate}
+    \item \textbf{for} each feature type \(r\in\{\mathrm{audio},\mathrm{neuro}\}\) \textbf{do}.
+    \item \textbf{for} each domain \(d\in\{\mathcal{S},\mathcal{T}\}\), run the model on every audio window, collect representation \(\mathbf{f}^{r,d}_i\), and attach class labels, targetness indicators, and stressor metadata; \textbf{end for}.
+    \item Standardize source and target features with source-domain mean and variance.
+    \item Compute a two-dimensional t-SNE embedding from concatenated source and target features.
+    \item \textbf{for} each class or targetness group \(c\), compute source centroid \(\boldsymbol{\mu}^{r,\mathcal{S}}_c\), target centroid \(\boldsymbol{\mu}^{r,\mathcal{T}}_c\), centroid shift \(d^r_c\), and RBF-kernel MMD \citep{gretton2012kernel}; \textbf{end for}.
+    \item \textbf{end for} all feature types.
+    \item \textbf{Return} paired audio/neuro t-SNE panels and discrepancy metrics used in the supplementary tables and figures.
+\end{enumerate}
+\end{supalgorithm}
+
+\section{Supplementary Diagnostic Notes}
+
+\subsection{Residual diagnostics}
+
+The residual analyses are intended as diagnostic controls for the calibrated audio--neuro prediction. The acoustic-stream-only row in Supplementary Table~\ref{tab:supp-residual-ablation} is an internal branch of the trained fused model, whereas the acoustic students in the main manuscript are independently trained acoustic-capacity controls. This distinction is important: the internal branch isolates what changes when the learned residual is removed from the same fused architecture, while the standalone students test whether a purely acoustic model with a different inductive bias can solve the same OOD tasks.
+
+Supplementary Tables~\ref{tab:supp-decision-dataset} and~\ref{tab:supp-uncertainty} provide the corresponding decision-level evidence. Across OOD scenarios, the residual path rescues substantially more sound-stream errors than it harms sound-correct predictions. The strongest dataset-level gain occurs on OOD-C, where the internal acoustic branch has the highest error rate; this value is therefore reported as a within-model residual gain, not as a comparison with an independently trained acoustic baseline. The uncertainty-stratified table further shows that the net correction rate is small in the lowest-uncertainty bin and increases in higher-uncertainty bins, consistent with a conditional correction mechanism rather than a uniformly applied logit bias.
+
+\subsection{Classwise OOD behavior}
+
+Supplementary Table~\ref{tab:supp-classwise-performance} and Supplementary Fig.~\ref{fig:supp-classwise-performance} report per-class recall together with false-alarm behavior. These values are included to prevent the aggregate OOD scores from hiding class-specific effects. In OOD-C, the overall improvement is driven mainly by recovery of difficult target classes, especially glass breaking and baby cry, while the background false-alarm rate remains low. This classwise pattern supports the interpretation that the residual contributes targetness-oriented evidence under hard acoustic shifts, but it also shows the remaining limitation: baby-cry recall on OOD-C remains lower than the other target classes.
+
+\subsection{Feature discrepancy controls}
+
+Supplementary Tables~\ref{tab:supp-feature-invariance} and Supplementary Fig.~\ref{fig:supp-classwise-feature-shift} should be read as discrepancy controls rather than as proof of a unique causal mechanism. The acoustic representation is trained for five-class identity and therefore forms sharper class-specific clusters, while the generated-neuro representation is used as a targetness-oriented residual. The lower centroid shift and MMD values in the generated-neuro space are therefore interpreted as evidence consistent with a more domain-stable residual signal. The classwise feature-shift table provides an additional check that this trend is not limited to a single aggregate metric.
+
+\section{Supplementary Tables}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 1. OOD evaluation scenarios and construction sources. The full numeric breakdown is provided in the listed source-data files.}
+\label{tab:supp-ood-index}
+\scriptsize
+\begin{tabular}{p{0.10\textwidth}p{0.20\textwidth}p{0.36\textwidth}p{0.24\textwidth}}
+\toprule
+Scenario & Primary stressor & Event/background sources & Construction \\
+\midrule
+OOD-A & Dynamic additive noise & DCASE2017/UrbanSound8K/ESC-50 + QUT-NOISE & 1-s mix, SNR \(-10\) to 10 dB \\
+OOD-B & Reverberant background shift & DCASE2017/UrbanSound8K/ESC-50 + babble/wind & synthetic rooms + \(-5\) dB mix \\
+OOD-C & Target-source shift & MIVIA + Baby Cry Sense + old non-targets & new targets + babble/wind SNR sweep \\
+OOD-D & Codec-like degradation & DCASE2017/UrbanSound8K/ESC-50 + babble/wind & SNR sweep + MP3 64 kbps \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 2. Mean OOD performance across four scenarios. Values are read from \texttt{source\_data\_02\_main\_mean.csv}.}
+\label{tab:supp-main-mean}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Mode & Acc. & MF1 & Target R. & NT FAR & BG FAR \\
+\midrule
+Calibrated audio--neuro & 0.7987 & 0.7990 & 0.7676 & 0.1135 & 0.0099 \\
+Acoustic branch & 0.7131 & 0.7058 & 0.6358 & 0.0526 & 0.0021 \\
+Uncalibrated audio--neuro & 0.7937 & 0.7947 & 0.7772 & 0.1601 & 0.0133 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 3. Per-scenario calibrated performance. Values are read from \texttt{source\_data\_01\_main\_by\_dataset.csv}; class-level recall columns not shown here are available in the same file.}
+\label{tab:supp-by-dataset}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+Scenario & \(n\) & Acc. & MF1 & Target R. & NT FAR & BG FAR \\
+\midrule
+OOD-A & 2400 & 0.8279 & 0.8286 & 0.8361 & 0.1729 & 0.0313 \\
+OOD-B & 1440 & 0.8222 & 0.8245 & 0.8125 & 0.0903 & 0.0000 \\
+OOD-C & 7325 & 0.7294 & 0.7242 & 0.6355 & 0.1201 & 0.0020 \\
+OOD-D & 2400 & 0.8154 & 0.8189 & 0.7861 & 0.0708 & 0.0063 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 4. Residual-pathway ablation summary. Values are read from \texttt{source\_data\_03\_residual\_ablation.csv}. The acoustic-stream-only row is an internal diagnostic branch of the fused model.}
+\label{tab:supp-residual-ablation}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Variant & Acc. & MF1 & Target R. & NT FAR & Acc. delta \\
+\midrule
+Full model & 0.7987 & 0.7990 & 0.7676 & 0.1135 & 0.00 \\
+Acoustic stream only & 0.7131 & 0.7058 & 0.6358 & 0.0526 & -8.56 \\
+Attenuated neuro residual & 0.7935 & 0.7936 & 0.7580 & 0.1082 & -0.52 \\
+Partly shuffled residual & 0.7706 & 0.7709 & 0.7360 & 0.1295 & -2.81 \\
+Partly cross-class residual & 0.7639 & 0.7638 & 0.7299 & 0.1284 & -3.48 \\
+Target-boundary swap & 0.7633 & 0.7643 & 0.7266 & 0.1315 & -3.55 \\
+Random residual direction & 0.7896 & 0.7898 & 0.7532 & 0.1082 & -0.92 \\
+Opposite residual direction & 0.7912 & 0.7912 & 0.7531 & 0.1056 & -0.76 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 5. Module-level residual fusion ablations. Values are read from \texttt{source\_data\_04\_module\_ablation.csv}.}
+\label{tab:supp-module-ablation}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Variant & Acc. & MF1 & Target R. & NT FAR & Acc. delta \\
+\midrule
+Direct neuro pooling & 0.7882 & 0.7874 & 0.7633 & 0.1423 & -0.60 \\
+Full residual module & 0.7942 & 0.7954 & 0.7790 & 0.1629 & 0.00 \\
+Without quality gate & 0.7957 & 0.7967 & 0.7847 & 0.1758 & 0.15 \\
+Without retrieval confidence & 0.7951 & 0.7959 & 0.7795 & 0.1620 & 0.09 \\
+Unrestricted gate & 0.7980 & 0.7988 & 0.7924 & 0.1891 & 0.38 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 6. Computational complexity. Values are read from \texttt{source\_data\_05\_complexity.csv}.}
+\label{tab:supp-complexity}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Model & Parameters & FLOPs & Latency & Memory \\
+\midrule
+Dual-Branch CNN & 0.17M & 0.05G & 1.18 ms & 10.5 MB \\
+PaulNet & 2.25M & 4.53G & 2.21 ms & 167.6 MB \\
+GT-CNN & 0.12M & 0.01G & 0.74 ms & 10.1 MB \\
+ResNet10 student & 5.17M & 0.10G & 1.46 ms & 156.2 MB \\
+Dilated-attention student & 1.87M & 0.04G & 1.07 ms & 143.6 MB \\
+Deformable student & 1.96M & 0.04G & 1.47 ms & 143.9 MB \\
+BEATs adapter & 90.32M & 4.34G & 11.50 ms & 389.4 MB \\
+Full method & 5.05M & 0.06G & 7.53 ms & 155.8 MB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 7. Feature-discrepancy metrics. Values are read from \texttt{source\_data\_06\_feature\_invariance.csv}; MMD denotes the non-negative biased RBF estimate \citep{gretton2012kernel}. These metrics are used as complementary evidence for domain-stable targetness rather than as a standalone causal proof.}
+\label{tab:supp-feature-invariance}
+\small
+\begin{tabular}{llcc}
+\toprule
+Scenario & Stream & Centroid distance & MMD \\
+\midrule
+OOD-A & Audio & 1.5369 & 0.2169 \\
+OOD-A & Neuro & 0.3723 & 0.0303 \\
+OOD-B & Audio & 0.9758 & 0.0823 \\
+OOD-B & Neuro & 0.2777 & 0.0152 \\
+OOD-C & Audio & 2.2715 & 0.3434 \\
+OOD-C & Neuro & 0.6068 & 0.0773 \\
+OOD-D & Audio & 1.1361 & 0.1771 \\
+OOD-D & Neuro & 0.3351 & 0.0302 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 8. Residual decision utility by OOD scenario. Values are read from \texttt{source\_data\_07\_decision\_by\_dataset.csv}. Gains compare the full prediction with the internal acoustic branch of the same fused model.}
+\label{tab:supp-decision-dataset}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+Scenario & Sound acc. & Full acc. & Gain & Rescues & Harms & Mean gate \\
+\midrule
+OOD-A & 0.7804 & 0.8279 & 4.75 & 158 & 44 & 0.4015 \\
+OOD-B & 0.7625 & 0.8222 & 5.97 & 103 & 17 & 0.3847 \\
+OOD-C & 0.5541 & 0.7294 & 17.53 & 1375 & 91 & 0.4202 \\
+OOD-D & 0.7554 & 0.8154 & 6.00 & 180 & 36 & 0.3810 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 9. Residual decision utility stratified by acoustic uncertainty. Values are read from \texttt{source\_data\_08\_uncertainty\_bins.csv}. The trend checks whether residual correction is concentrated in acoustically uncertain samples.}
+\label{tab:supp-uncertainty}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+Bin & \(n\) & Sound acc. & Full acc. & Gain & Mean gate & Net correction \\
+\midrule
+Q1 low & 3392 & 0.9051 & 0.9054 & 0.03 & 0.2540 & 0.0003 \\
+Q2 & 3391 & 0.7487 & 0.7738 & 2.51 & 0.3929 & 0.0251 \\
+Q3 & 3391 & 0.5467 & 0.6733 & 12.65 & 0.4672 & 0.1265 \\
+Q4 high & 3391 & 0.4070 & 0.7352 & 32.82 & 0.5108 & 0.3282 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Supplementary Table 10. Classwise calibrated OOD performance. Values are read from \texttt{source\_data\_10\_classwise\_performance.csv}.}
+\label{tab:supp-classwise-performance}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Scenario & Gunshot R. & Glass R. & Babycry R. & NonTarget R. & Background R. \\
+\midrule
+OOD-A & 0.7313 & 0.9479 & 0.8292 & 0.7542 & 0.8771 \\
+OOD-B & 0.7604 & 0.7986 & 0.8785 & 0.7153 & 0.9583 \\
+OOD-C & 0.8908 & 0.5939 & 0.4218 & 0.7468 & 0.9939 \\
+OOD-D & 0.8896 & 0.7542 & 0.7146 & 0.7729 & 0.9458 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\clearpage
+\section{Supplementary Figures}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.94\textwidth]{sfig1.pdf}
+\caption{Supplementary Figure 1. OOD dataset composition and stressor coverage. The upper panels summarize class-balanced sample counts for the four OOD scenarios, while the lower panels show the stressor levels used for dynamic noise, reverberation, target-source shift, and codec-like degradation.}
+\label{fig:supp-ood-dataset-stressors}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.88\textwidth]{sfig2.pdf}
+\caption{Supplementary Figure 2. Representative OOD audio examples and file-level stressor coverage. The left column lists representative released filenames selected from each scenario and class, and the right column verifies class-by-stressor coverage using prediction-file metadata.}
+\label{fig:supp-representative-ood-examples}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.92\textwidth]{sfig3.pdf}
+\caption{Supplementary Figure 3. Complete difficulty-stratified OOD performance. Each panel reports internal acoustic-branch and full NeuroCAP accuracy across the stressor axis used by the corresponding OOD scenario, complementing the compact main-text difficulty plot.}
+\label{fig:supp-complete-difficulty-performance}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.82\textwidth]{sfig4.pdf}
+\caption{Supplementary Figure 4. Complete row-normalized confusion matrices for calibrated NeuroCAP on OOD-A, OOD-B, OOD-C, and OOD-D. The label order is fixed as Gunshot, Glass, Babycry, NonTarget, and Background.}
+\label{fig:supp-complete-confusion}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.94\textwidth]{sfig5.pdf}
+\caption{Supplementary Figure 5. Classwise source--target feature-shift analysis. Instead of repeating the main t-SNE visualization, the panels quantify class-level centroid shifts for acoustic and generated-neuro representations, and report the relative reduction in source--target shift provided by the generated-neuro representation as complementary discrepancy evidence.}
+\label{fig:supp-classwise-feature-shift}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.86\textwidth]{sfig6.pdf}
+\caption{Supplementary Figure 6. Complete feature-discrepancy metrics. Acoustic and generated neuro representations are compared with centroid shift, biased RBF-MMD, and unbiased MMD across the four OOD scenarios.}
+\label{fig:supp-complete-domain-metrics}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.90\textwidth]{sfig7.pdf}
+\caption{Supplementary Figure 7. Expanded residual decision utility. The panels show rescue-harm counts, dataset-level gate behavior, uncertainty-stratified gains, and net correction rates, complementing the main residual analysis with complete diagnostic summaries.}
+\label{fig:supp-expanded-residual-utility}
+\end{figure}
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.88\textwidth]{sfig8.pdf}
+\caption{Supplementary Figure 8. Classwise calibrated OOD performance for the reported NeuroCAP model. The heatmap reports per-class recall across OOD scenarios, while the right panels summarize overall accuracy, macro-F1, and false-alarm rates.}
+\label{fig:supp-classwise-performance}
+\end{figure}
+
+\section{Source Data and Manifest}
+
+The file \texttt{supplement/source\_data/supplement\_manifest.csv} maps each supplementary table or figure to its public source-data file. Source-data files preserve the numeric records used for the reported tables and figures, while filenames and captions use neutral review-facing labels.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
+
+

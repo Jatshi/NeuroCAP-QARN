@@ -1,0 +1,11 @@
+dataset_root: "<DATA_ROOT>"
+metadata_csv: "<DATA_ROOT>/metadata.csv"
+ood_root: "<DATA_ROOT>/ood"
+eeg_root: "<DATA_ROOT>/eeg"
+sample_rate: 16000
+classes:
+  - Gunshot
+  - Glass
+  - Babycry
+  - NonTarget
+  - Background

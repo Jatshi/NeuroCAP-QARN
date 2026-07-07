@@ -1,0 +1,3 @@
+name: acoustic_baselines
+results_dir: results/baselines
+checkpoint_dir: checkpoints/baseline_light_models

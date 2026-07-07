@@ -1,0 +1,29 @@
+# Local datasets and runtime artifacts
+data/
+outputs/**
+!outputs/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local environment files
+.env
+.env.*
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.workbuddy/
+**/.workbuddy/
+
+# Future large artifacts
+*.ckpt
+*.pth

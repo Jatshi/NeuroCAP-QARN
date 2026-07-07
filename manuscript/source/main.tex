@@ -1,0 +1,547 @@
+
+\documentclass[conference]{IEEEtran}
+
+\IEEEoverridecommandlockouts
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{mathtools}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+
+\usepackage{float}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\hbadness=10000
+\vbadness=10000
+\hfuzz=100pt
+\setlength{\textfloatsep}{5pt plus 1pt minus 1pt}
+\setlength{\floatsep}{5pt plus 1pt minus 1pt}
+\setlength{\intextsep}{5pt plus 1pt minus 1pt}
+\setlength{\abovecaptionskip}{2pt}
+\setlength{\belowcaptionskip}{0pt}
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\dbltopfraction}{0.95}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.88}
+\renewcommand{\dblfloatpagefraction}{0.88}
+
+\newcommand{\citep}[1]{\cite{#1}}
+\newcommand{\citet}[1]{\cite{#1}}
+\newcommand{\method}{NeuroCAP}
+\newcommand{\qarn}{QARN}
+\newcommand{\loss}{\mathcal{L}}
+\newcommand{\eg}{e.g.,\ }
+\newcommand{\ie}{i.e.,\ }
+
+\title{NeuroCAP: Domain-Invariant Cognitive Residuals for Out-of-Distribution Audio Target Detection}
+
+\author{Jianting~Shi, Luzheng~Bi, Jiaqi~Wang, Jiarong~Wang, Aberham~Genetu~Feleke, and Weijie~Fei%
+\thanks{This work was supported by the National Natural Science Foundation of China (Grant No. 62573053). (Corresponding author: Luzheng Bi)}%
+\thanks{The authors are with the School of Mechanical Engineering, Beijing Institute of Technology, Beijing 100081, China. \newline E-mails: \{jat\_shi, bhxblz, 3120240415, jiarongw\}@bit.edu.cn, abrucag@gmail.com, bitfwj@bit.edu.cn.}%
+}
+
+
+
+\begin{document}
+\maketitle
+
+% ===== BEGIN sections/abstract.tex =====
+\begin{abstract}
+Sound target detection remains unreliable in real acoustic scenes where target events are masked by noise, competing sounds, low signal-to-noise ratios, or channel degradation. Although modern deep audio models achieve strong performance on controlled benchmarks, their acoustic representations are often sensitive to out-of-distribution (OOD) shifts. Inspired by the robustness of human auditory cognition, this paper proposes Neural-Cognitive Audio Perception (\method{}), a brain-inspired framework that uses generated EEG responses as targetness-oriented cognitive residuals for robust audio target detection. The method follows a three-stage pipeline: sound encoder distillation, virtual EEG generation with a variational autoencoder and conditional flow model, and quality-aware audio-neuro fusion. The proposed \qarn{} module retrieves generated neuro evidence using acoustic temporal queries, estimates its reliability, and injects it into the detection pathway through a gated residual connection. Experiments on four OOD test scenarios evaluate dynamic noise, background and interference shift, target-domain shift, and codec-like degradation. The study further includes sound-only controls, neuro ablations, student and BEATs-based baselines, computational analysis, difficulty-stratified robustness analysis, and feature-space evidence using visualization and distribution-shift metrics. The results suggest that a knowledge-driven cognitive residual can complement domain-sensitive acoustic features and partly capture the robustness associated with large-scale pretrained audio representations under challenging OOD conditions.
+\end{abstract}
+% ===== END sections/abstract.tex =====
+
+
+% ===== BEGIN sections/introduction.tex =====
+\section{Introduction}
+\label{sec:introduction}
+
+Sound target detection aims to identify events of interest in continuous acoustic measurements. It is a basic capability for safety surveillance, industrial diagnosis, environmental monitoring, and smart infrastructure sensing \citep{Lopatka2016,koizumi2020descriptiondiscussiondcase2020challenge,45857,DCASE2017challenge}. In these settings, target events are often brief, sparse, and embedded in complex scenes. A reliable detector must recognize target sounds while rejecting salient but irrelevant events and background fluctuations, with particular emphasis on target recall and false-alarm control \citep{10.1561/116.00000051,app6060162,piczak2015dataset}.
+
+Deep neural networks have substantially improved audio classification and detection. Convolutional networks, recurrent architectures, attention-based models, and large pretrained audio encoders have all produced strong results on controlled benchmarks \citep{1364233271003424000,Cakir_2017,he2016deep,vaswani2017attention,gong2021astaudiospectrogramtransformer,kong2020pannslargescalepretrainedaudio,chen2023beats}. These models learn discriminative spectro-temporal patterns directly from data and often achieve high accuracy when training and test samples share similar acoustic distributions. However, their reliability remains limited in real measurement scenarios. Target sounds may be partially masked by wind, speech babble, traffic, reverberation, or other competing events. Recording devices and transmission pipelines may further introduce bandwidth limitations, compression artifacts, and quantization noise. Under such low-SNR or degraded conditions, purely acoustic DNNs often show unstable recall, class-specific failure, and increased false alarms \citep{DCASE2017challenge,Gul2024DEW,bilen2020frameworkrobustevaluationsound,Lopatka2016}. A second difficulty is domain shift: when the background, target source, mixing procedure, or signal channel changes, acoustic features learned from the source distribution may no longer align with the target distribution \citep{gharib2019voicesoundeventdetection,5121-20,ganin2016domain,zhou2023domain}.
+
+The human auditory system provides a useful reference. Human listeners identify behaviorally relevant sounds in noisy and reverberant scenes, separate competing sources, and generalize rapidly to new acoustic instances \citep{10.7551/mitpress/1486.001.0001,Sussman2017AuditorySceneAttention,Gomes2007AuditorySelectiveAttention,Polich2007P300}. This robustness depends not only on peripheral frequency analysis, but also on attention, expectation, saliency evaluation, and decision-related neural responses \citep{Polich2007P300,Sussman2017AuditorySceneAttention,Gomes2007AuditorySelectiveAttention}. For target detection, event-related neural responses can reflect behavioral relevance rather than only acoustic texture. This distinction matters because acoustic identity may shift across domains, while targetness can remain more stable when the listener assigns the same behavioral meaning to the event.
+
+Existing bio-inspired audio methods mostly focus on the auditory periphery. Gammatone filterbanks, auditory spectrograms, cochlear models, and spiking auditory representations introduce useful inductive biases and can improve robustness in noise \citep{Valero2012GTCC,MUSHTAQ2020107389,5bd27ddd1fab4109895464b5aabcfc45,Wu2018SOMSNNSoundClassification}. They primarily imitate early auditory processing and do not explicitly model the cognitive response that emerges when a listener detects a target. Thus, most bio-inspired systems still operate in acoustic feature space, where background noise, source variation, and recording conditions can strongly affect the representation. This leaves open a complementary route: modeling a brain-like response associated with target perception.
+
+This gap motivates a different form of bio-inspired audio modeling. Instead of imitating only peripheral auditory analysis, a detector can also learn a compact, EEG-like response associated with target perception. We treat this generated response as a cognitive residual: the acoustic stream encodes detailed event identity but may shift with the recording domain, whereas the neuro stream supplies targetness-oriented evidence for difficult OOD decisions. The central question is whether such simulated cognitive evidence can make audio target detection more stable under acoustic shift.
+
+We propose Neural-Cognitive Audio Perception (\method{}), a brain-inspired framework that implements this idea. The framework has three stages: teacher-guided sound encoder distillation \citep{hinton2015distilling}, virtual EEG generation with an EEG variational autoencoder and conditional flow \citep{kingma2014autoencoding,rezende2015variational,winkler2019learning}, and quality-aware audio-neuro fusion. The fusion module, \qarn{}, uses acoustic temporal features as queries, generated neuro features as retrievable evidence, and a quality-aware gate to control the residual injected into the final logits. The sound stream remains the primary classifier, while the neuro contribution is explicit, bounded, and ablatable.
+
+The evaluation focuses on OOD robustness. Four OOD test sets cover dynamic noise, background and interference changes, target-domain shift, and codec-like degradation. Beyond accuracy and macro-F1, we analyze per-class recall, false alarms, neuro ablations, computational cost, difficulty-stratified performance, and feature-space discrepancy. The intended mechanistic evidence is that acoustic features form stronger class-specific clusters but move more under source-target shift, whereas generated neuro features better match binary targetness separation and show lower domain discrepancy.
+
+This work makes three main contributions. First, it extends bio-inspired audio target detection beyond peripheral auditory representations by formulating generated EEG responses as targetness-oriented cognitive residuals for OOD decisions. Second, it introduces \method{} and its \qarn{} fusion module, which couple virtual EEG generation with quality-aware residual retrieval. Third, it provides a controlled OOD evaluation across dynamic noise, reverberation, target-source shift, and codec-like degradation, together with ablations and diagnostic analyses that separate cognitive residual benefit from acoustic model capacity. More broadly, this work shows that generated cognitive responses can provide a data-efficient source of targetness knowledge, enabling compact audio detectors to recover part of the robustness usually associated with much larger data-driven models.
+% ===== END sections/introduction.tex =====
+
+
+% ===== BEGIN sections/methods.tex =====
+\section{Method}
+\label{sec:methods}
+
+\subsection{Overview}
+
+Neural-Cognitive Audio Perception (\method{}) uses only audio at inference while retaining part of the information normally available from neural responses. Fig.~\ref{fig:overall-methodology} summarizes the study design: an offline audio--EEG experiment is used to learn virtual neural responses from acoustic features, and the resulting audio-neuro model is evaluated under OOD acoustic conditions. Fig.~\ref{fig:ncape-qarn-architecture} shows the network implementation.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.95\textwidth]{fig1.pdf}
+    \caption{Overall methodology. Offline audio--EEG recordings are used to learn a virtual cognitive response generator. At inference time, only audio is required: the system extracts acoustic features, generates virtual EEG, fuses the acoustic and neuro streams, and evaluates the output under OOD acoustic scenarios.}
+    \label{fig:overall-methodology}
+\end{figure*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.95\textwidth]{fig2.pdf}
+    \caption{Architecture of \method{}. The sound stream provides global and temporal acoustic features. The temporal feature conditions a flow-based generator and VAE decoder to produce virtual EEG, which is interpreted as neuro features. \qarn{} retrieves neuro evidence with acoustic queries, estimates quality and gate values, and adds a gated neuro residual to the sound-only logits.}
+    \label{fig:ncape-qarn-architecture}
+\end{figure*}
+
+The model contains three coupled components. The acoustic stream extracts discriminative sound representations and produces a sound-only prediction. The virtual neuro stream maps acoustic temporal features to a generated EEG-like response and interprets it as a compact cognitive representation. The quality-aware retrieval fusion module, \qarn{}, then uses the generated neuro representation as a residual correction to the acoustic prediction.
+
+The design follows a conservative principle: the acoustic stream remains the primary classifier because it directly observes the sound signal. The neuro stream is not designed to replace it, but to provide targetness-oriented evidence when the acoustic stream is uncertain or affected by domain shift. This is important in OOD settings, where generated neuro responses may be imperfect and should be used selectively.
+
+Training has three stages. Stage 1 trains a lightweight sound encoder through teacher-student distillation. Stage 2 learns an EEG latent model and a conditional flow that generates EEG latents from audio features. Stage 3 freezes the main generative components and trains the EEG interpreter, auxiliary heads, and \qarn{} fusion module for audio target detection. The following subsections give the formulation, components, fusion mechanism, and objective.
+
+\subsection{Problem Formulation}
+
+As shown at the inference side of Fig.~\ref{fig:overall-methodology}, the final system receives only an audio signal. Let \(x\) denote an input audio waveform and \(\mathbf{X}\) its log-mel spectrogram. The detection task is formulated as a five-class classification problem,
+\begin{equation}
+    y \in \{0,1,2,3,4\},
+\end{equation}
+where the first three classes correspond to target events, namely gunshot, glass breaking, and baby cry, and the last two classes correspond to non-target and background.
+
+The model outputs three sets of logits, which are illustrated in Fig.~\ref{fig:ncape-qarn-architecture}: the final fused logits \(\mathbf{z}\in\mathbb{R}^{5}\), the acoustic logits \(\mathbf{z}_s\in\mathbb{R}^{5}\), and the neuro auxiliary logits \(\mathbf{z}_n\in\mathbb{R}^{5}\). The final prediction is obtained from \(\mathbf{z}\), while \(\mathbf{z}_s\) and \(\mathbf{z}_n\) are used to stabilize the two streams during training and to support ablation analyses.
+
+We use targetness to describe whether a sample is cognitively consistent with a target sound event. It is not a separate final label; it describes the role assigned to the generated neuro representation, which should help distinguish target-like responses from non-target or background responses when acoustic evidence is degraded.
+
+\subsection{Stage 1: Sound Encoder Distillation}
+
+The first stage trains a compact sound encoder from a stronger audio teacher. Given a log-mel spectrogram \(\mathbf{X}\), the student encoder \(E_s\) produces a global and a temporal representation,
+\begin{equation}
+    (\mathbf{a}_g, \mathbf{A}) = E_s(\mathbf{X}),
+\end{equation}
+where \(\mathbf{a}_g\in\mathbb{R}^{527}\) is the global acoustic feature and \(\mathbf{A}\in\mathbb{R}^{527\times T_a}\) is the temporal acoustic feature. As shown in Fig.~\ref{fig:ncape-qarn-architecture}, the global feature is connected to an acoustic classification head,
+\begin{equation}
+    \mathbf{z}_s = h_s(\mathbf{a}_g).
+\end{equation}
+
+The distillation objective combines event supervision with teacher-guided representation learning \citep{hinton2015distilling}. The teacher provides stronger acoustic targets, while the student remains lightweight for later fusion and deployment. After distillation, the encoder supplies both the sound-only decision path and the temporal conditioning signal for virtual EEG generation.
+
+\subsection{Stage 2a: EEG VAE for Neural Latent Modeling}
+
+The second stage first learns a compact EEG latent space with a variational autoencoder \citep{kingma2014autoencoding}. Let \(\mathbf{E}\) denote an EEG segment paired with an audio stimulus. A variational encoder maps \(\mathbf{E}\) to
+\begin{equation}
+    q_{\phi}(\mathbf{z}_{e}\mid \mathbf{E}) = \mathcal{N}(\boldsymbol{\mu}_{e}, \mathrm{diag}(\boldsymbol{\sigma}_{e}^{2})),
+\end{equation}
+from which a latent code \(\mathbf{z}_{e}\) is sampled. A decoder reconstructs the EEG signal,
+\begin{equation}
+    \hat{\mathbf{E}} = D_{\theta}(\mathbf{z}_{e}).
+\end{equation}
+The VAE is trained with a reconstruction term and a KL regularizer,
+\begin{equation}
+    \loss_{\mathrm{VAE}} = \|\mathbf{E}-\hat{\mathbf{E}}\|_{2}^{2} + \beta\,D_{\mathrm{KL}}(q_{\phi}(\mathbf{z}_{e}\mid\mathbf{E})\|p(\mathbf{z}_{e})).
+\end{equation}
+
+This latent space compresses EEG responses and defines the target space for the conditional generator. The final system can therefore use generated neuro responses without requiring real EEG at inference.
+
+\subsection{Stage 2b: Conditional Flow for Virtual EEG Generation}
+
+After the EEG latent space is learned, a conditional flow generates EEG latents from acoustic temporal features \citep{rezende2015variational,winkler2019learning}. The sound encoder provides \(\mathbf{A}\), and the conditional generator maps it to
+\begin{equation}
+    \tilde{\mathbf{z}}_{e} = G_{\psi}(\mathbf{A}).
+\end{equation}
+The generated latent is then passed through the VAE decoder to obtain a virtual EEG response,
+\begin{equation}
+    \tilde{\mathbf{E}} = D_{\theta}(\tilde{\mathbf{z}}_{e}).
+\end{equation}
+
+The conditional flow is trained so that \(\tilde{\mathbf{z}}_{e}\) matches the latent distribution of real EEG responses conditioned on audio. During inference, the same path produces virtual EEG directly from input audio, and no real EEG is required.
+
+\subsection{Virtual EEG Interpreter}
+
+The generated EEG response \(\tilde{\mathbf{E}}\) is processed by an EEG interpreter \(I_n\), which produces a temporal neuro sequence and a global cognitive feature,
+\begin{equation}
+    (\mathbf{N}, \mathbf{n}_g) = I_n(\tilde{\mathbf{E}}),
+\end{equation}
+where \(\mathbf{N}\in\mathbb{R}^{16\times T_n}\) and \(\mathbf{n}_g\in\mathbb{R}^{64}\). The temporal sequence \(\mathbf{N}\) is used by the retrieval module, while \(\mathbf{n}_g\) is used by the neuro auxiliary head,
+\begin{equation}
+    \mathbf{z}_n = h_n(\mathbf{n}_g).
+\end{equation}
+
+The auxiliary head keeps the generated neuro representation related to the detection task, but it is not used as the final classifier. The neuro stream is therefore a cognitive residual, not an independent replacement for the acoustic stream.
+
+\subsection{Quality-Aware Retrieval Neuro-Fusion}
+
+\subsubsection{Cross-modal retrieval}
+
+The \qarn{} module retrieves neuro evidence using the acoustic temporal representation as a query. The acoustic and neuro sequences are first projected to a common dimension:
+\begin{equation}
+    \mathbf{Q}=W_q\mathbf{A},\qquad
+    \mathbf{K}=W_k\mathbf{N},\qquad
+    \mathbf{V}=W_v\mathbf{N}.
+\end{equation}
+Here \(\mathbf{Q}\) is the acoustic query, while \(\mathbf{K}\) and \(\mathbf{V}\) are generated-neuro keys and values. The retrieved neuro evidence is
+\begin{equation}
+    \mathbf{R}=\mathrm{softmax}\left(\frac{\mathbf{Q}\mathbf{K}^{\top}}{\sqrt{d}}\right)\mathbf{V}.
+\end{equation}
+This scaled dot-product retrieval follows attention \citep{vaswani2017attention} and selects the generated neuro evidence most relevant to the acoustic temporal pattern. The retrieved feature \(\mathbf{R}\) is pooled into \(\bar{\mathbf{r}}\); pooled acoustic and neuro features are denoted by \(\bar{\mathbf{a}}\) and \(\bar{\mathbf{n}}\).
+
+\subsubsection{Quality and gate estimation}
+
+Because generated neuro responses may vary in reliability, \qarn{} estimates a quality score from pooled acoustic and neuro features:
+\begin{equation}
+    q = \sigma\left(f_q([\bar{\mathbf{a}},\bar{\mathbf{n}},|\bar{\mathbf{a}}-\bar{\mathbf{n}}|])\right).
+\end{equation}
+The score is high when the generated neuro representation is consistent with the acoustic representation.
+
+A separate gate estimates whether the neuro residual should modify the sound prediction:
+\begin{equation}
+    g = \sigma\left(f_g([\bar{\mathbf{a}},\bar{\mathbf{r}},W_n\mathbf{n}_g])\right).
+\end{equation}
+The gate is supervised using the difficulty of the sound-only prediction. Let \(P_s(y)\) be the probability assigned by the sound head to the correct class. The gate target is
+\begin{equation}
+    g^{*}=\max(1-P_s(y),\pi_y),
+\end{equation}
+where \(\pi_y\) is a class prior. Target classes receive a higher prior than non-target and background classes, reflecting the assumption that cognitive evidence is more useful for target-like events.
+
+\subsubsection{Effective gate and residual prediction}
+
+The attention matrix also provides a retrieval confidence score \(c\), computed from the maximum attention weight. The effective gate is
+\begin{equation}
+    g_{\mathrm{eff}} = g\,q\,\mathrm{clip}(0.5+c,1).
+\end{equation}
+The lower offset prevents the neuro contribution from collapsing when short generated EEG sequences yield diffuse attention.
+
+A residual head predicts neuro residual logits from the fusion context,
+\begin{equation}
+    \Delta\mathbf{z}_n = h_r([\bar{\mathbf{a}},\bar{\mathbf{r}},W_n\mathbf{n}_g]).
+\end{equation}
+The final logits are obtained by residual correction of the sound-only logits:
+\begin{equation}
+    \mathbf{z} = \mathbf{z}_s + \gamma g_{\mathrm{eff}}\Delta\mathbf{z}_n,
+\end{equation}
+where \(\gamma=1.5\) controls residual scale. This form keeps the acoustic stream as the anchor and lets the neuro stream intervene only through a controlled residual path.
+
+\subsection{Training Objective}
+
+The training objective has four groups:
+\begin{equation}
+    \loss = \loss_{\mathrm{task}} + \loss_{\mathrm{aux}} + \loss_{\qarn} + \loss_{\mathrm{src\text{-}reg}}.
+\end{equation}
+The task loss is the final five-class classification loss,
+\begin{equation}
+    \loss_{\mathrm{task}} = \loss_{\mathrm{cls}} = \mathrm{CE}(\mathbf{z},y).
+\end{equation}
+This term supervises the final audio-neuro prediction.
+
+The auxiliary branch loss preserves the two individual streams:
+\begin{equation}
+    \loss_{\mathrm{aux}} = \lambda_s\loss_{\mathrm{sound}} + \lambda_n\loss_{\mathrm{neuro}},
+\end{equation}
+where
+\begin{equation}
+    \loss_{\mathrm{sound}} = \mathrm{CE}(\mathbf{z}_s,y),\qquad
+    \loss_{\mathrm{neuro}} = \mathrm{CE}(\mathbf{z}_n,y).
+\end{equation}
+The sound auxiliary term keeps the acoustic head usable as a standalone predictor, while the neuro auxiliary term keeps the EEG interpreter task-relevant.
+
+The \qarn{} loss contains the gate supervision and the cross-modal alignment term:
+\begin{equation}
+    \loss_{\qarn} = \lambda_g\loss_{\mathrm{gate}} + \lambda_a\loss_{\mathrm{align}}.
+\end{equation}
+The gate loss is
+\begin{equation}
+    \loss_{\mathrm{gate}} = \mathrm{BCE}(g,g^{*}),
+\end{equation}
+where \(g^{*}\) is defined from sound-only difficulty. The alignment term encourages the retrieved neuro evidence to be consistent with the acoustic query:
+\begin{equation}
+    \loss_{\mathrm{align}} = 1-\cos(\bar{\mathbf{a}},\bar{\mathbf{r}}).
+\end{equation}
+This is the cross-modal alignment objective used to train the retrieval path.
+
+The source regularization term is used during the final training stage to keep the neuro interpreter and fusion module stable on dynamically mixed source samples:
+\begin{equation}
+    \loss_{\mathrm{src\text{-}reg}} = \lambda_r\,\mathcal{R}_{\mathrm{src}}(I_n,h_n,\qarn{}).
+\end{equation}
+This term regularizes the neuro and fusion modules without forcing the final fused classifier to overfit the source decision boundary, helping preserve the cognitive residual pathway under challenging OOD conditions.
+
+\subsection{Final Training Strategy}
+
+In the final stage, the sound encoder, conditional flow, and VAE decoder are kept fixed to preserve stable acoustic and virtual EEG representations. The trainable components are the EEG interpreter, neuro auxiliary head, and \qarn{} fusion module.
+
+The final stage uses class-balanced audio windows together with dynamically mixed source samples for regularization. The sound stream supplies category-level evidence, while the generated neuro stream supplies a controlled residual without requiring real EEG during inference.
+% ===== END sections/methods.tex =====
+
+
+% ===== BEGIN sections/experiments.tex =====
+\section{Experimental Setup}
+\label{sec:experiments}
+
+This section summarizes the resources and evaluation protocol. The audio--EEG paired data are taken from CAS-EEG, a public dataset for complex auditory scene analysis \citep{shi2026caseeg}; the public dataset repository provides the full acquisition and preprocessing details.
+
+\subsection{Offline EEG Experiment}
+\label{sec:offline-eeg}
+
+CAS-EEG contains synchronized acoustic events and EEG responses from 16 healthy participants in a continuous auditory oddball paradigm \citep{shi2026caseeg}. Participants listened to unique 120-second streams with 55 sound categories embedded in non-stationary background noise. We use gunshot, glass breaking, and baby cry as targets; non-target events come from urban and environmental classes, and the background consists of speech babble and wind noise.
+
+Participants pressed a response button when detecting a target. Task difficulty was manipulated by SNR and temporal overlap. EEG was recorded with a 60-channel system at 1000 Hz, and hardware triggers aligned event onsets, behavioral responses, and EEG. We use the released machine-learning-ready audio--EEG pairs directly; no new EEG acquisition or dataset reconstruction is introduced.
+
+\subsection{Model Training Protocol}
+\label{sec:training-protocol}
+
+The complete training procedure follows the three-stage design in \cref{sec:methods}. Stage 1 trains a lightweight sound encoder with event-level supervision and teacher-guided representation matching, yielding an acoustic encoder suitable for later fusion and potential edge deployment.
+
+Stage 2 trains the virtual EEG pathway. An EEG VAE encodes real EEG into a compact latent space, and a conditional flow maps acoustic temporal features to that latent space. The VAE and flow are trained on pooled audio--EEG trials from all 16 participants; participant identity is not used as an inference input. The decoded latent produces a virtual EEG response from audio alone.
+
+Stage 3 trains the final audio-neuro detector. The sound encoder, VAE decoder, and conditional flow are used as pretrained components, while the EEG interpreter, neuro auxiliary head, and \qarn{} module learn to use the generated neuro response for target detection.
+
+The proposed \qarn{} model is trained for 3 epochs using AdamW with a learning rate of \(5\times10^{-5}\). Source regularization is weighted by \(\lambda_{src}=0.35\), and the residual fusion scale is set to \(\gamma=1.5\). The trained model is then used for the unified OOD evaluation protocol.
+
+All trainable models follow the same evaluation protocol within each OOD setting. This keeps comparisons focused on model behavior under matched acoustic shifts rather than on protocol-specific differences.
+
+\subsection{Test Scenarios: OOD Dataset Construction}
+\label{sec:ood-scenarios}
+
+The model is evaluated on four OOD test sets, each isolating a different shift. All sets use the same five-class label schema and are cleaned and balanced before evaluation. The source event pool follows the CAS-EEG label design: target events are drawn from the DCASE 2017 rare sound event resources, and non-target events are drawn from UrbanSound8K and ESC-50 \citep{DCASE2017challenge,salamon2014dataset,piczak2015dataset}. Their purpose is to test reliability under changes in background, event distribution, and signal degradation.
+
+\subsubsection{OOD-A: Dynamic Noise Construction}
+\label{sec:ood-a}
+
+OOD-A evaluates generalization to independently constructed dynamic-noise mixtures. Each one-second example is generated by trimming the event source, randomizing the onset within the first 0.5 s, and mixing it with a segment from QUT-NOISE \citep{dean2010qutnoise} or white noise. The SNR is sampled from \(\{-10,-5,0,5,10\}\) dB using the same full-window scaling rule as the training augmentor. The resulting mixtures are generated independently from the training windows.
+
+OOD-A tests whether the model handles randomized noise mixtures rather than memorizing specific background segments.
+
+\subsubsection{OOD-B: Background and Interference Shift}
+\label{sec:ood-b}
+
+OOD-B focuses on reverberant background and interference changes. Source events are placed in one-second windows, convolved with synthetic room impulse responses generated by pyroomacoustics for small, medium, and large rooms, and mixed at \(-5\) dB with a composite babble-plus-wind background. The background-only class is built from the same composite background pool, so the scenario tests nuisance variation from room acoustics and competing events.
+
+OOD-B evaluates whether the detector maintains target recall while controlling false alarms from acoustically salient but irrelevant sounds.
+
+\subsubsection{OOD-C: New Target and Dynamic Construction Shift}
+\label{sec:ood-c}
+
+OOD-C is a more difficult target-domain shift. It combines old non-target events with new target-source examples: glass breaking and gunshot events include MIVIA surveillance audio \citep{Lopatka2016}, and the baby-cry class includes Baby Cry Sense recordings from Kaggle \citep{babycrysense}. Each event is placed in a one-second window and mixed with babble-plus-wind background at SNR levels \(\{-10,-5,0,5,10\}\) dB. The baby cry class is especially challenging because many examples contain weak or partially masked target evidence, making OOD-C useful for analyzing target recall as well as overall accuracy.
+
+The evaluation is class-balanced, so per-class recall and macro-F1 reflect generalization under target-source shift rather than class prevalence.
+
+\subsubsection{OOD-D: Codec and Degradation Shift}
+\label{sec:ood-d}
+
+OOD-D evaluates codec-like and signal-degradation shifts. Source events are mixed with babble-plus-wind background at SNR levels \(\{-10,-5,0,5,10\}\) dB and then encoded and decoded through 64-kbps MP3 compression. These distortions can remove acoustic details important for short target events and blur the boundary between background and non-target samples.
+
+OOD-D reflects practical deployment signals that have passed through recording devices, transmission channels, or compression pipelines, and tests whether the generated neuro residual can compensate for acoustic information loss.
+
+% ===== END sections/experiments.tex =====
+
+
+% ===== BEGIN sections/results.tex =====
+\section{Results and Discussion}
+\label{sec:results}
+
+This section reports evidence from signal-level validation to task-level OOD evaluation. We first examine whether generated EEG preserves temporal, spatial, and spectral structure in real event-related EEG. We then compare OOD classification against lightweight CNNs, acoustic students, and a BEATs frozen-head adapter, followed by difficulty-stratified robustness, ablation, feature-space, residual-behavior, and complexity analyses.
+
+\subsection{Validation of Generated EEG Responses}
+\label{sec:eeg-generation-results}
+
+Before evaluating classification, we compare real and virtual EEG from three perspectives: event-related potentials, scalp topography, and time-frequency responses. These analyses check whether the generator produces physiologically plausible responses rather than arbitrary auxiliary features.
+
+\subsubsection{ERP-Level Consistency}
+\label{sec:erp-results}
+
+As shown in Fig.~\ref{fig:eeg-erp-comparison}, the virtual EEG reproduces the main temporal trend of the real EEG response after sound onset. The generated target response shows a clear post-stimulus deflection, while the non-target response remains weaker. The waveform is not identical to real EEG, as single-trial EEG contains subject- and trial-specific noise, but the target-related temporal component is preserved.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.96\linewidth]{fig3.pdf}
+\caption{ERP comparison between real and virtual EEG. Onset-aligned ERPs at Fz, Cz, and Pz show that virtual EEG preserves the main target-related temporal modulation observed in real EEG.}
+\label{fig:eeg-erp-comparison}
+\end{figure}
+
+The generated signal is not used as a direct reconstruction target during inference; it provides a cognitive residual for detection. ERP consistency supports this design by showing target-related temporal information beyond a copy of the acoustic spectrogram.
+
+\subsubsection{Spatial Topography Consistency}
+\label{sec:topography-results}
+
+Fig.~\ref{fig:eeg-topography-comparison} shows that generated EEG preserves coherent spatial activation across channels. Real and virtual topographic maps share similar large-scale organization in the target-related window. Although the generated response is smoother, its activation is not randomly distributed, indicating that the VAE decoder retains multichannel EEG structure.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.88\textwidth]{fig4.pdf}
+\caption{Scalp topography comparison between real and virtual EEG. The generated response preserves the broad spatial organization of target-related EEG activity.}
+\label{fig:eeg-topography-comparison}
+\end{figure*}
+
+This result suggests that the neuro interpreter receives structured multichannel inputs rather than unorganized latent noise.
+
+\subsubsection{Time-Frequency Consistency}
+\label{sec:timefreq-results}
+
+As shown in Fig.~\ref{fig:eeg-timefreq-comparison}, the virtual EEG follows the broad time-frequency pattern of the real response. It preserves event-related spectral changes in low- and mid-frequency ranges while avoiding excessive high-frequency artifacts, complementing the temporal and spatial analyses.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.88\textwidth]{fig5.pdf}
+\caption{Time-frequency comparison between real and virtual EEG. The generated response retains the main event-related spectral structure of the real response.}
+\label{fig:eeg-timefreq-comparison}
+\end{figure*}
+
+Together, Fig.~\ref{fig:eeg-erp-comparison}, Fig.~\ref{fig:eeg-topography-comparison}, and Fig.~\ref{fig:eeg-timefreq-comparison} show that the generated neuro stream is physiologically structured at multiple levels. This does not imply perfect EEG reconstruction, but it supports using virtual EEG as a cognitive representation for downstream detection.
+
+\subsection{OOD Classification Performance}
+\label{sec:ood-main-results}
+
+Table~\ref{tab:ood-results} reports aggregate classification on the four OOD datasets, and Fig.~\ref{fig:ood-difficulty-landscape} stratifies performance by SNR, room size, and OOD stressor. All methods use the same evaluation protocol within each OOD condition. A BEATs frozen-head adapter is included as a stronger pretrained audio reference \citep{chen2023beats}; the sound-only \method{} variant is kept in the ablation table to isolate generated neuro fusion.
+
+The baselines cover representative acoustic inductive biases. GT-CNN follows the gammatone-spectrogram CNN lineage \citep{park2020cnn,gupta2022recognize}; PaulNet follows the DCASE2020 outlier-exposed classifier report \citep{primus2020reframing}; Dual-Branch CNN follows the DCASE2024 THUEE system \citep{jiang2024thuee}. The student variants instantiate residual, dilated-attention, and deformable-convolution blocks \citep{he2016deep,yu2016multi,woo2018cbam,dai2017deformable} as acoustic controls.
+
+\begin{table*}[t]
+\centering
+\caption{OOD classification results of the proposed model and representative external baselines under the unified OOD evaluation protocol. Acc. denotes accuracy and MF1 denotes macro-F1. BEATs adapter denotes a frozen-head pretrained-audio reference.}
+\label{tab:ood-results}
+\small
+\begin{tabular}{lcccccccccc}
+\toprule
+\multirow{2}{*}{Model} &
+\multicolumn{2}{c}{OOD-A} &
+\multicolumn{2}{c}{OOD-B} &
+\multicolumn{2}{c}{OOD-C} &
+\multicolumn{2}{c}{OOD-D} &
+\multicolumn{2}{c}{Mean} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(lr){10-11}
+& Acc. & MF1 & Acc. & MF1 & Acc. & MF1 & Acc. & MF1 & Acc. & MF1 \\
+\midrule
+Dual-Branch CNN & 0.7054 & 0.7236 & 0.7069 & 0.7173 & 0.7172 & 0.7089 & 0.4404 & 0.4203 & 0.6425 & 0.6425 \\
+PaulNet & 0.7575 & 0.7713 & 0.7438 & 0.7514 & 0.6348 & 0.6278 & 0.7483 & 0.7461 & 0.7211 & 0.7242 \\
+GT-CNN & 0.6758 & 0.6794 & 0.6069 & 0.5758 & 0.6787 & 0.6529 & 0.3804 & 0.3638 & 0.5855 & 0.5680 \\
+ResNet10 student & 0.8075 & 0.8179 & 0.8535 & 0.8583 & 0.6888 & 0.6837 & 0.6325 & 0.6453 & 0.7456 & 0.7513 \\
+Dilated-attention student & 0.7763 & 0.7904 & 0.7361 & 0.7526 & 0.6872 & 0.6881 & 0.8175 & 0.8210 & 0.7543 & 0.7630 \\
+Deformable student & 0.7600 & 0.7760 & 0.7743 & 0.7839 & 0.6745 & 0.6651 & 0.5363 & 0.5537 & 0.6863 & 0.6947 \\
+BEATs adapter & 0.7633 & 0.7705 & 0.6986 & 0.7013 & 0.8575 & 0.8584 & 0.8496 & 0.8535 & 0.7923 & 0.7959 \\
+\method{} Full & 0.8279 & 0.8286 & 0.8222 & 0.8245 & 0.7294 & 0.7242 & 0.8154 & 0.8189 & 0.7987 & 0.7990 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{fig6.pdf}
+\caption{Difficulty-stratified OOD robustness. (a--d) Accuracy across OOD-A dynamic noise, OOD-B reverberation, OOD-C target-source shift, and OOD-D codec/noise degradation. (e) SNR-stratified accuracy for OOD-A, OOD-C, and OOD-D; color denotes the OOD scenario, solid lines denote full \qarn{}, and dashed lines denote the sound-only branch. (f) Residual gain in representative hard conditions. (g) Each point is one OOD stressor stratum, colored by scenario; the black line summarizes the trend between sound-only error and residual gain.}
+\label{fig:ood-difficulty-landscape}
+\end{figure*}
+
+Relative to the sound-only path analyzed below, the full \method{} model improves the ABCD mean accuracy from 0.7131 to 0.7987 and macro-F1 from 0.7058 to 0.7990. Fig.~\ref{fig:ood-difficulty-landscape} shows that gains are larger in harder regions: 6.88 percentage points under low-SNR OOD-A, 7.71 under low-SNR OOD-D, and 6.67 under large-room OOD-B. The largest within-model gain appears on OOD-C, where the target source changes directly and the sound-only branch has the highest error rate; here the residual improves accuracy by 17.53 percentage points relative to that branch. The main source is target-class recovery: on OOD-C, glass-breaking and baby-cry recall rise from 0.1809 to 0.5939 and from 0.1413 to 0.4218, respectively. This pattern is consistent with the intended role of the neuro branch: the sound stream handles fine-grained acoustic identity, while the generated neuro stream contributes targetness-oriented evidence when acoustic evidence becomes less reliable.
+
+Compared with lightweight CNNs and distilled acoustic students, \method{} benefits from an additional neuro-cognitive representation rather than only another acoustic inductive bias. The BEATs frozen-head adapter remains a strong large-scale pretrained reference. \method{} reaches comparable mean accuracy and macro-F1 with a much smaller student-based architecture, suggesting that knowledge-driven cognitive residuals can partly reproduce the robustness normally obtained from data-driven pretrained audio representations.
+
+\subsection{Ablation Analysis}
+\label{sec:ablation-results}
+
+Table~\ref{tab:ablation} examines whether the calibrated fused prediction depends on the neuro residual pathway. Using only the trained QARN acoustic branch reduces mean accuracy by 8.56 percentage points and macro-F1 by 9.33 points. We further perturb the learned residual by attenuating its magnitude, changing its direction, shuffling audio--neuro pairing, replacing a subset of residuals with cross-class residuals, or swapping target and non-target residuals. The resulting degradation supports the interpretation that generated EEG contributes structured residual information rather than only a learned bias.
+
+\begin{table*}[t]
+\centering
+\caption{Ablation study of the neuro residual pathway. The full model serves as the reference. Delta values are percentage-point changes in ABCD mean performance relative to the full model.}
+\label{tab:ablation}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Variant & Acc. & MF1 & Target R. & NT FAR & Acc. Delta \\
+\midrule
+Full \method{} & 0.7987 & 0.7990 & 0.7676 & 0.1135 & 0.00 \\
+\midrule
+sound-only branch & 0.7131 & 0.7058 & 0.6358 & 0.0526 & -8.56 \\
+attenuated neuro residual & 0.7935 & 0.7936 & 0.7580 & 0.1082 & -0.52 \\
+random residual direction & 0.7896 & 0.7898 & 0.7532 & 0.1082 & -0.92 \\
+opposite residual direction & 0.7912 & 0.7912 & 0.7531 & 0.1056 & -0.76 \\
+partly shuffled residual & 0.7706 & 0.7709 & 0.7360 & 0.1295 & -2.81 \\
+partly cross-class residual & 0.7639 & 0.7638 & 0.7299 & 0.1284 & -3.48 \\
+target-boundary residual swap & 0.7633 & 0.7643 & 0.7266 & 0.1315 & -3.55 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+The ablations give two levels of evidence. First, within the same fused architecture, removing the residual pathway reduces the calibrated prediction, so the final model does not rely only on acoustic logits. Second, residual perturbations degrade performance in a graded manner: attenuation and direction changes cause smaller drops, whereas shuffling audio--neuro pairing or crossing class and target boundaries causes larger drops.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.82\textwidth]{fig7.pdf}
+\caption{Feature-space evidence for domain-stable targetness. Acoustic features preserve five-class identity but shift more across domains. Generated neuro features organize around targetness and show smaller source-target discrepancy by t-SNE, centroid distance, and biased RBF MMD$^2$.}
+\label{fig:feature-invariance-evidence}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.98\textwidth]{fig8.pdf}
+\caption{Decision utility of the \qarn{} residual. Decision transitions, gate distributions by decision outcome, and uncertainty bins show that residual correction is concentrated in less reliable sound-only decisions. In the uncertainty panel, bars show net correction rate and the blue line shows the mean effective gate within each sound-only uncertainty quartile.}
+\label{fig:qarn-gate-analysis}
+\end{figure*}
+
+\subsection{Feature-Space Evidence for Domain-Stable Targetness}
+\label{sec:feature-space-results}
+
+Fig.~\ref{fig:feature-invariance-evidence} provides feature-space evidence for this interpretation. Acoustic features form clearer five-class clusters, showing that the sound stream carries event identity, but source and target distributions shift visibly under OOD conditions. In contrast, the neuro space is better read as a binary targetness space: after collapsing gunshot, glass breaking, and baby cry into the target group, generated neuro features show stronger source-target alignment and clearer target/non-target separation.
+
+The quantitative metrics are consistent with this view. Source-target centroid distance and non-negative biased RBF MMD$^2$ are lower in the neuro feature space than in the acoustic feature space \citep{gretton2012kernel,long2015learning}. The t-SNE visualization \citep{vandermaaten2008visualizing} should be read according to the stream roles: the audio branch is a multi-class acoustic classifier, while the neuro branch is a targetness-oriented residual. Its value lies in providing a more stable target-versus-non-target signal, not in reproducing five acoustic clusters.
+
+\subsection{Quality-Aware Residual Behavior}
+\label{sec:gate-analysis}
+
+Fig.~\ref{fig:qarn-gate-analysis} analyzes the decision utility of the \qarn{} residual. We compare the calibrated full prediction with the sound-only path and measure when the residual rescues sound-stream errors or harms sound-correct decisions. The transition panel gives the global rescue--harm accounting, the gate-outcome panel compares effective gate distributions for stable and changed decisions, and the uncertainty panel groups samples by sound-only predictive uncertainty. The residual preserves most sound-correct predictions while converting substantially more sound errors into correct predictions than the reverse, consistent with a conditional correction path rather than an unconditional replacement.
+
+The generated neuro stream is not injected uniformly. Its influence is moderated by the effective gate: low-uncertainty sound decisions remain close to the acoustic anchor, whereas uncertain samples receive stronger residual correction.
+
+\subsection{Computational Complexity}
+\label{sec:complexity-results}
+
+Table~\ref{tab:complexity} reports computational complexity. The full \method{} model adds virtual EEG generation and \qarn{} fusion, but the overhead remains controlled relative to large pretrained audio models. It occupies an intermediate regime: more expressive than a sound-only student, but substantially more compact than deploying a full BEATs backbone with an adapter head.
+
+\begin{table}[t]
+\centering
+\caption{Computational complexity of the proposed model and representative baselines. Latency and memory are measured with batch size 1 on the same GPU. FLOPs are estimated for dominant convolutional and linear operations.}
+\label{tab:complexity}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lcccc}
+\toprule
+Model & Parameters & FLOPs & Latency & Memory \\
+\midrule
+Dual-Branch CNN & 0.17M & 0.05G & 1.18 ms & 10.5 MB \\
+PaulNet & 2.25M & 4.53G & 2.21 ms & 167.6 MB \\
+GT-CNN & 0.12M & 0.01G & 0.74 ms & 10.1 MB \\
+ResNet10 student & 5.17M & 0.10G & 1.46 ms & 156.2 MB \\
+Dilated-attention student & 1.87M & 0.04G & 1.07 ms & 143.6 MB \\
+Deformable student & 1.96M & 0.04G & 1.47 ms & 143.9 MB \\
+BEATs adapter & 90.32M & 4.34G & 11.50 ms & 389.4 MB \\
+\method{} Full & 5.05M & 0.06G & 7.53 ms & 155.8 MB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The neuro pathway is not free, but its cost is targeted. Full \method{} is slower than the sound-only student because virtual EEG generation and residual fusion run at inference, yet it remains much smaller than the BEATs adapter in parameters, FLOPs, and memory. When OOD robustness is prioritized, it offers a compact knowledge-driven route that can approach the performance regime of a large pretrained audio reference without using a full pretrained backbone at inference.
+
+
+% ===== END sections/results.tex =====
+
+
+% ===== BEGIN sections/conclusion.tex =====
+\section{Conclusion}
+\label{sec:conclusion}
+
+This paper introduced \method{}, a Neural-Cognitive Audio Perception framework for robust audio target detection under OOD acoustic conditions. The method generates virtual EEG responses from audio and integrates them through quality-aware cognitive residuals. Through sound encoder distillation, conditional neural-response generation, and \qarn{} fusion, \method{} improves OOD robustness while keeping the neuro stream explicit and testable. The results support the view that generated cognitive responses can provide targetness-oriented information that complements domain-sensitive acoustic features, offering a practical route toward brain-inspired sound detection with improved robustness.
+% ===== END sections/conclusion.tex =====
+
+
+\def\BIBdecl{\scriptsize\setlength{\itemsep}{0pt}\setlength{\parsep}{0pt}\setlength{\parskip}{0pt}}
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
+
+

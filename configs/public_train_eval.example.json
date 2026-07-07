@@ -1,0 +1,13 @@
+{
+  "project": "neurocap-qarn-public-repro",
+  "dataset_root": "data/public_dataset_root",
+  "metadata_csv": "data/metadata/split_metadata.csv",
+  "checkpoint": "checkpoints/neurocap_main/model.pt",
+  "results_dir": "results/main_model",
+  "output_dir": "outputs/public_run",
+  "seed": 42,
+  "batch_size": 32,
+  "num_workers": 4,
+  "device": "cuda",
+  "notes": "Edit dataset_root and metadata_csv before a full run."
+}
